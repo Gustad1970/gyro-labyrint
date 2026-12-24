@@ -82,7 +82,6 @@
       font-weight: 800;
       cursor: pointer;
       box-shadow: 0 0 20px rgba(255, 221, 0, 0.45);
-      transition: transform 0.1s ease;
     }
     button:active {
       transform: scale(0.95);
@@ -125,7 +124,6 @@
     const startBtn = document.getElementById('startBtn');
     const statusEl = document.getElementById('status');
 
-    // 19 x 21 rutenett (20px per rute)
     const TILE = 20;
     const COLS = 19;
     const ROWS = 21;
@@ -165,27 +163,32 @@
     let mouthTimer = 0;
     let lastTime = 0;
 
-    // Input-styring (Gyro + Tastatur)
     let gyroActive = false;
     let desiredDir = { x: 0, y: 0 };
-    let tiltX = 0;
-    let tiltY = 0;
-    const TILT_THRESHOLD = 7;
+    const TILT_THRESHOLD = 6;
 
-    const pacman = {
-      x: 9, y: 15,
-      px: 9 * TILE + TILE / 2,
-      py: 15 * TILE + TILE / 2,
-      dir: { x: 0, y: 0 },
-      angle: 0,
-      speed: 78
-    };
-
-    const GHOST_COLORS = ['#ff3355', '#33ddff', '#ff99cc', '#ff9922'];
+    // Rute-basert posisjon: tileX/tileY er nåværende rute, targetX/targetY er neste rute
+    let pacman = {};
     let ghosts = [];
+    const GHOST_COLORS = ['#ff3355', '#33ddff', '#ff99cc', '#ff9922'];
+
+    function createActor(col, row, speed, color = null) {
+      return {
+        col, row,
+        nextCol: col,
+        nextRow: row,
+        px: col * TILE + TILE / 2,
+        py: row * TILE + TILE / 2,
+        dir: { x: 0, y: 0 },
+        moving: false,
+        speed,
+        color,
+        angle: 0
+      };
+    }
 
     function resetMap() {
-      map = BASE_MAP.map(row => [...row]);
+      map = BASE_MAP.map(r => [...r]);
       pelletsLeft = 0;
       for (let r = 0; r < ROWS; r++) {
         for (let c = 0; c < COLS; c++) {
@@ -195,19 +198,22 @@
     }
 
     function resetEntities() {
-      pacman.px = 9 * TILE + TILE / 2;
-      pacman.py = 15 * TILE + TILE / 2;
-      pacman.dir = { x: 0, y: 0 };
+      pacman = createActor(9, 15, 86);
       desiredDir = { x: 0, y: 0 };
       frightenedTimer = 0;
 
-      const baseSpeed = 52 + (level - 1) * 6;
+      const gSpeed = 58 + (level - 1) * 7;
+      // Alle spøkelsene starter i fri posisjon eller rett ved utgangen slik at de beveger seg med en gang
       ghosts = [
-        { px: 9 * TILE + TILE / 2, py: 7 * TILE + TILE / 2, dir: { x: 1, y: 0 }, color: GHOST_COLORS[0], speed: baseSpeed, dead: false },
-        { px: 8 * TILE + TILE / 2, py: 9 * TILE + TILE / 2, dir: { x: 0, y: -1 }, color: GHOST_COLORS[1], speed: baseSpeed * 0.92, dead: false },
-        { px: 10 * TILE + TILE / 2, py: 9 * TILE + TILE / 2, dir: { x: 0, y: -1 }, color: GHOST_COLORS[2], speed: baseSpeed * 0.88, dead: false },
-        { px: 9 * TILE + TILE / 2, py: 9 * TILE + TILE / 2, dir: { x: -1, y: 0 }, color: GHOST_COLORS[3], speed: baseSpeed * 0.85, dead: false }
+        createActor(9, 7, gSpeed, GHOST_COLORS[0]),
+        createActor(8, 9, gSpeed * 0.94, GHOST_COLORS[1]),
+        createActor(9, 9, gSpeed * 0.90, GHOST_COLORS[2]),
+        createActor(10, 9, gSpeed * 0.86, GHOST_COLORS[3])
       ];
+      ghosts[0].dir = { x: 1, y: 0 };
+      ghosts[1].dir = { x: 1, y: 0 };
+      ghosts[2].dir = { x: 0, y: -1 };
+      ghosts[3].dir = { x: -1, y: 0 };
     }
 
     function updateHUD() {
@@ -220,19 +226,21 @@
       if (navigator.vibrate) navigator.vibrate(ms);
     }
 
-    function isWall(col, row) {
-      if (row < 0 || row >= ROWS) return true;
-      if (col < 0 || col >= COLS) return false; // Tunnel på sidene
-      return map[row][col] === 1;
+    function wrapCol(c) {
+      if (c < 0) return COLS - 1;
+      if (c >= COLS) return 0;
+      return c;
     }
 
-    function getTileCenter(idx) {
-      return idx * TILE + TILE / 2;
+    function isWall(col, row) {
+      if (row < 0 || row >= ROWS) return true;
+      const wc = wrapCol(col);
+      return map[row][wc] === 1;
     }
 
     function handleOrientation(e) {
-      tiltX = e.gamma || 0; // Venstre / Høyre
-      tiltY = e.beta || 0;  // Forover / Bakover
+      const tiltX = e.gamma || 0;
+      const tiltY = e.beta || 0;
 
       if (Math.abs(tiltX) < TILT_THRESHOLD && Math.abs(tiltY) < TILT_THRESHOLD) return;
 
@@ -255,7 +263,7 @@
           } else {
             statusEl.textContent = 'Gyro avvist – bruk piltaster';
           }
-        } catch (err) {
+        } catch {
           statusEl.textContent = 'Kunne ikke starte gyro';
         }
       } else if (typeof DeviceOrientationEvent !== 'undefined') {
@@ -272,65 +280,116 @@
       if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') desiredDir = { x: 1, y: 0 };
     });
 
-    function moveEntity(ent, dt, speed, isGhost = false) {
-      const col = Math.floor(ent.px / TILE);
-      const row = Math.floor(ent.py / TILE);
-      const cx = getTileCenter(col);
-      const cy = getTileCenter(row);
-      const nearCenter = Math.abs(ent.px - cx) < 4 && Math.abs(ent.py - cy) < 4;
-
-      if (!isGhost) {
-        if ((desiredDir.x !== 0 || desiredDir.y !== 0) && nearCenter) {
-          if (!isWall(col + desiredDir.x, row + desiredDir.y)) {
-            ent.dir = { ...desiredDir };
-            ent.px = cx;
-            ent.py = cy;
-          }
-        }
-      } else if (nearCenter) {
-        const dirs = [
-          { x: 1, y: 0 }, { x: -1, y: 0 },
-          { x: 0, y: 1 }, { x: 0, y: -1 }
-        ].filter(d => {
-          const isReverse = d.x === -ent.dir.x && d.y === -ent.dir.y;
-          return !isReverse && !isWall(col + d.x, row + d.y);
-        });
-
-        if (dirs.length > 0) {
-          // Velg retning mot Pac-Man (eller vekk hvis skremt)
-          if (Math.random() < 0.72) {
-            dirs.sort((a, b) => {
-              const distA = Math.hypot((col + a.x) * TILE - pacman.px, (row + a.y) * TILE - pacman.py);
-              const distB = Math.hypot((col + b.x) * TILE - pacman.px, (row + b.y) * TILE - pacman.py);
-              return frightenedTimer > 0 ? distB - distA : distA - distB;
-            });
-            ent.dir = dirs[0];
-          } else {
-            ent.dir = dirs[Math.floor(Math.random() * dirs.length)];
-          }
-          ent.px = cx;
-          ent.py = cy;
-        } else {
-          ent.dir = { x: -ent.dir.x, y: -ent.dir.y };
+    function movePacman(dt) {
+      if (!pacman.moving) {
+        // Sjekk ønsket retning først (myk svinging)
+        if ((desiredDir.x !== 0 || desiredDir.y !== 0) && !isWall(pacman.col + desiredDir.x, pacman.row + desiredDir.y)) {
+          pacman.dir = { ...desiredDir };
+          pacman.nextCol = wrapCol(pacman.col + pacman.dir.x);
+          pacman.nextRow = pacman.row + pacman.dir.y;
+          pacman.moving = true;
+        } else if ((pacman.dir.x !== 0 || pacman.dir.y !== 0) && !isWall(pacman.col + pacman.dir.x, pacman.row + pacman.dir.y)) {
+          // Fortsett rett frem hvis mulig
+          pacman.nextCol = wrapCol(pacman.col + pacman.dir.x);
+          pacman.nextRow = pacman.row + pacman.dir.y;
+          pacman.moving = true;
         }
       }
 
-      const nextX = ent.px + ent.dir.x * speed * dt;
-      const nextY = ent.py + ent.dir.y * speed * dt;
+      if (pacman.moving) {
+        // Håndter øyeblikkelig tunnel-teleportering
+        if (Math.abs(pacman.nextCol - pacman.col) > 1) {
+          pacman.col = pacman.nextCol;
+          pacman.px = pacman.col * TILE + TILE / 2;
+          pacman.moving = false;
+          return;
+        }
 
-      // Tunnel-wrap
-      if (nextX < -TILE / 2) { ent.px = canvas.width + TILE / 2; return; }
-      if (nextX > canvas.width + TILE / 2) { ent.px = -TILE / 2; return; }
+        const tx = pacman.nextCol * TILE + TILE / 2;
+        const ty = pacman.nextRow * TILE + TILE / 2;
+        const dx = tx - pacman.px;
+        const dy = ty - pacman.py;
+        const dist = Math.hypot(dx, dy);
+        const step = pacman.speed * dt;
 
-      const lookCol = Math.floor((nextX + ent.dir.x * (TILE * 0.42)) / TILE);
-      const lookRow = Math.floor((nextY + ent.dir.y * (TILE * 0.42)) / TILE);
+        if (step >= dist) {
+          pacman.px = tx;
+          pacman.py = ty;
+          pacman.col = pacman.nextCol;
+          pacman.row = pacman.nextRow;
+          pacman.moving = false;
+        } else {
+          pacman.px += (dx / dist) * step;
+          pacman.py += (dy / dist) * step;
+        }
+      }
 
-      if (!isWall(lookCol, lookRow)) {
-        ent.px = nextX;
-        ent.py = nextY;
-      } else {
-        ent.px = cx;
-        ent.py = cy;
+      if (pacman.dir.x === 1) pacman.angle = 0;
+      else if (pacman.dir.x === -1) pacman.angle = Math.PI;
+      else if (pacman.dir.y === -1) pacman.angle = -Math.PI / 2;
+      else if (pacman.dir.y === 1) pacman.angle = Math.PI / 2;
+    }
+
+    function moveGhost(g, dt) {
+      if (!g.moving) {
+        const allDirs = [
+          { x: 1, y: 0 }, { x: -1, y: 0 },
+          { x: 0, y: 1 }, { x: 0, y: -1 }
+        ].filter(d => !isWall(g.col + d.x, g.row + d.y));
+
+        // Unngå å snu 180° med mindre det er eneste utvei
+        const nonReverse = allDirs.filter(d => !(d.x === -g.dir.x && d.y === -g.dir.y));
+        const choices = nonReverse.length > 0 ? nonReverse : allDirs;
+
+        if (choices.length > 0) {
+          // Hvis spøkelset er inni buret (rad 8 eller 9), styr mot åpningen (9, 7)
+          const targetCol = (g.row >= 8 && g.row <= 9 && g.col >= 8 && g.col <= 10) ? 9 : pacman.col;
+          const targetRow = (g.row >= 8 && g.row <= 9 && g.col >= 8 && g.col <= 10) ? 7 : pacman.row;
+
+          if (Math.random() < 0.75) {
+            choices.sort((a, b) => {
+              const distA = Math.hypot((g.col + a.x) - targetCol, (g.row + a.y) - targetRow);
+              const distB = Math.hypot((g.col + b.x) - targetCol, (g.row + b.y) - targetRow);
+              const inHouse = (g.row >= 8 && g.row <= 9 && g.col >= 8 && g.col <= 10);
+              return (frightenedTimer > 0 && !inHouse) ? distB - distA : distA - distB;
+            });
+            g.dir = choices[0];
+          } else {
+            g.dir = choices[Math.floor(Math.random() * choices.length)];
+          }
+
+          g.nextCol = wrapCol(g.col + g.dir.x);
+          g.nextRow = g.row + g.dir.y;
+          g.moving = true;
+        }
+      }
+
+      if (g.moving) {
+        if (Math.abs(g.nextCol - g.col) > 1) {
+          g.col = g.nextCol;
+          g.px = g.col * TILE + TILE / 2;
+          g.moving = false;
+          return;
+        }
+
+        const tx = g.nextCol * TILE + TILE / 2;
+        const ty = g.nextRow * TILE + TILE / 2;
+        const dx = tx - g.px;
+        const dy = ty - g.py;
+        const dist = Math.hypot(dx, dy);
+        const speed = frightenedTimer > 0 ? g.speed * 0.65 : g.speed;
+        const step = speed * dt;
+
+        if (step >= dist) {
+          g.px = tx;
+          g.py = ty;
+          g.col = g.nextCol;
+          g.row = g.nextRow;
+          g.moving = false;
+        } else {
+          g.px += (dx / dist) * step;
+          g.py += (dy / dist) * step;
+        }
       }
     }
 
@@ -338,31 +397,22 @@
       mouthTimer += dt * 10;
       if (frightenedTimer > 0) frightenedTimer -= dt;
 
-      moveEntity(pacman, dt, pacman.speed, false);
-
-      if (pacman.dir.x === 1) pacman.angle = 0;
-      else if (pacman.dir.x === -1) pacman.angle = Math.PI;
-      else if (pacman.dir.y === -1) pacman.angle = -Math.PI / 2;
-      else if (pacman.dir.y === 1) pacman.angle = Math.PI / 2;
+      movePacman(dt);
 
       // Spis prikker
-      const pCol = Math.floor(pacman.px / TILE);
-      const pRow = Math.floor(pacman.py / TILE);
-      if (pRow >= 0 && pRow < ROWS && pCol >= 0 && pCol < COLS) {
-        if (map[pRow][pCol] === 2) {
-          map[pRow][pCol] = 0;
-          score += 10;
-          pelletsLeft--;
-          vibrate(15);
-          updateHUD();
-        } else if (map[pRow][pCol] === 3) {
-          map[pRow][pCol] = 0;
-          score += 50;
-          pelletsLeft--;
-          frightenedTimer = 7.0;
-          vibrate([30, 30, 30]);
-          updateHUD();
-        }
+      if (map[pacman.row][pacman.col] === 2) {
+        map[pacman.row][pacman.col] = 0;
+        score += 10;
+        pelletsLeft--;
+        vibrate(15);
+        updateHUD();
+      } else if (map[pacman.row][pacman.col] === 3) {
+        map[pacman.row][pacman.col] = 0;
+        score += 50;
+        pelletsLeft--;
+        frightenedTimer = 7.0;
+        vibrate([30, 30, 30]);
+        updateHUD();
       }
 
       if (pelletsLeft <= 0) {
@@ -375,143 +425,23 @@
 
       // Flytt spøkelser og sjekk kollisjon
       for (const g of ghosts) {
-        const gSpeed = frightenedTimer > 0 ? g.speed * 0.65 : g.speed;
-        moveEntity(g, dt, gSpeed, true);
+        moveGhost(g, dt);
 
-        const dist = Math.hypot(g.px - pacman.px, g.py - pacman.py);
-        if (dist < TILE * 0.72) {
+        if (Math.hypot(g.px - pacman.px, g.py - pacman.py) < TILE * 0.7) {
           if (frightenedTimer > 0) {
             score += 200;
             vibrate(60);
             updateHUD();
+            g.col = 9;
+            g.row = 9;
+            g.nextCol = 9;
+            g.nextRow = 9;
             g.px = 9 * TILE + TILE / 2;
             g.py = 9 * TILE + TILE / 2;
+            g.moving = false;
           } else {
             lives--;
             vibrate(250);
             updateHUD();
-            if (lives <= 0) {
-              gameOver();
-            } else {
-              resetEntities();
-            }
-            return;
-          }
-        }
-      }
-    }
-
-    function draw() {
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Tegn vegger og prikker
-      for (let r = 0; r < ROWS; r++) {
-        for (let c = 0; c < COLS; c++) {
-          const val = map[r][c];
-          const x = c * TILE;
-          const y = r * TILE;
-
-          if (val === 1) {
-            ctx.fillStyle = '#1133cc';
-            ctx.fillRect(x + 1, y + 1, TILE - 2, TILE - 2);
-            ctx.strokeStyle = '#3377ff';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
-          } else if (val === 2) {
-            ctx.fillStyle = '#ffe6aa';
-            ctx.beginPath();
-            ctx.arc(x + TILE / 2, y + TILE / 2, 2.5, 0, Math.PI * 2);
-            ctx.fill();
-          } else if (val === 3) {
-            const pulse = 5 + Math.sin(mouthTimer * 0.6) * 1.5;
-            ctx.fillStyle = '#ffffff';
-            ctx.beginPath();
-            ctx.arc(x + TILE / 2, y + TILE / 2, pulse, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
-
-      // Tegn Pac-Man
-      const mouthOpen = Math.abs(Math.sin(mouthTimer)) * 0.35;
-      ctx.save();
-      ctx.translate(pacman.px, pacman.py);
-      ctx.rotate(pacman.angle);
-      ctx.fillStyle = '#ffdd00';
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, TILE * 0.44, mouthOpen, Math.PI * 2 - mouthOpen);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      // Tegn spøkelser
-      for (const g of ghosts) {
-        const isScared = frightenedTimer > 0;
-        const flash = frightenedTimer < 2 && Math.floor(mouthTimer * 2) % 2 === 0;
-        ctx.fillStyle = isScared ? (flash ? '#ffffff' : '#2244ff') : g.color;
-
-        const r = TILE * 0.42;
-        ctx.beginPath();
-        ctx.arc(g.px, g.py - 2, r, Math.PI, 0);
-        ctx.lineTo(g.px + r, g.py + r);
-        ctx.lineTo(g.px + r * 0.33, g.py + r * 0.65);
-        ctx.lineTo(g.px - r * 0.33, g.py + r);
-        ctx.lineTo(g.px - r, g.py + r * 0.65);
-        ctx.closePath();
-        ctx.fill();
-
-        // Øyne
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(g.px - 3, g.py - 3, 2.3, 0, Math.PI * 2);
-        ctx.arc(g.px + 3, g.py - 3, 2.3, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#000000';
-        ctx.beginPath();
-        ctx.arc(g.px - 3 + g.dir.x, g.py - 3 + g.dir.y, 1.1, 0, Math.PI * 2);
-        ctx.arc(g.px + 3 + g.dir.x, g.py - 3 + g.dir.y, 1.1, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    function loop(timestamp) {
-      if (!gameRunning) return;
-      const dt = Math.min(0.05, (timestamp - lastTime) / 1000);
-      lastTime = timestamp;
-
-      update(dt);
-      draw();
-      requestAnimationFrame(loop);
-    }
-
-    function gameOver() {
-      gameRunning = false;
-      overlayTitle.textContent = 'GAME OVER';
-      overlayText.textContent = `Du fikk ${score} poeng på nivå ${level}. Prøv igjen!`;
-      startBtn.textContent = 'SPILL IGJEN';
-      overlay.style.display = 'flex';
-    }
-
-    startBtn.addEventListener('click', async () => {
-      await enableGyro();
-      score = 0;
-      level = 1;
-      lives = 3;
-      resetMap();
-      resetEntities();
-      updateHUD();
-      overlay.style.display = 'none';
-      gameRunning = true;
-      lastTime = performance.now();
-      requestAnimationFrame(loop);
-    });
-
-    // Tegn første bilde bak overlegget
-    resetMap();
-    resetEntities();
-    draw();
-  </script>
-</body>
-</html>
+            if (lives <= 0) gameOver();
+            else reset
