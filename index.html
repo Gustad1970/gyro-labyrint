@@ -167,7 +167,6 @@
     let desiredDir = { x: 0, y: 0 };
     const TILT_THRESHOLD = 6;
 
-    // Rute-basert posisjon: tileX/tileY er nåværende rute, targetX/targetY er neste rute
     let pacman = {};
     let ghosts = [];
     const GHOST_COLORS = ['#ff3355', '#33ddff', '#ff99cc', '#ff9922'];
@@ -203,7 +202,6 @@
       frightenedTimer = 0;
 
       const gSpeed = 58 + (level - 1) * 7;
-      // Alle spøkelsene starter i fri posisjon eller rett ved utgangen slik at de beveger seg med en gang
       ghosts = [
         createActor(9, 7, gSpeed, GHOST_COLORS[0]),
         createActor(8, 9, gSpeed * 0.94, GHOST_COLORS[1]),
@@ -282,14 +280,12 @@
 
     function movePacman(dt) {
       if (!pacman.moving) {
-        // Sjekk ønsket retning først (myk svinging)
         if ((desiredDir.x !== 0 || desiredDir.y !== 0) && !isWall(pacman.col + desiredDir.x, pacman.row + desiredDir.y)) {
           pacman.dir = { ...desiredDir };
           pacman.nextCol = wrapCol(pacman.col + pacman.dir.x);
           pacman.nextRow = pacman.row + pacman.dir.y;
           pacman.moving = true;
         } else if ((pacman.dir.x !== 0 || pacman.dir.y !== 0) && !isWall(pacman.col + pacman.dir.x, pacman.row + pacman.dir.y)) {
-          // Fortsett rett frem hvis mulig
           pacman.nextCol = wrapCol(pacman.col + pacman.dir.x);
           pacman.nextRow = pacman.row + pacman.dir.y;
           pacman.moving = true;
@@ -297,7 +293,6 @@
       }
 
       if (pacman.moving) {
-        // Håndter øyeblikkelig tunnel-teleportering
         if (Math.abs(pacman.nextCol - pacman.col) > 1) {
           pacman.col = pacman.nextCol;
           pacman.px = pacman.col * TILE + TILE / 2;
@@ -337,12 +332,10 @@
           { x: 0, y: 1 }, { x: 0, y: -1 }
         ].filter(d => !isWall(g.col + d.x, g.row + d.y));
 
-        // Unngå å snu 180° med mindre det er eneste utvei
         const nonReverse = allDirs.filter(d => !(d.x === -g.dir.x && d.y === -g.dir.y));
         const choices = nonReverse.length > 0 ? nonReverse : allDirs;
 
         if (choices.length > 0) {
-          // Hvis spøkelset er inni buret (rad 8 eller 9), styr mot åpningen (9, 7)
           const targetCol = (g.row >= 8 && g.row <= 9 && g.col >= 8 && g.col <= 10) ? 9 : pacman.col;
           const targetRow = (g.row >= 8 && g.row <= 9 && g.col >= 8 && g.col <= 10) ? 7 : pacman.row;
 
@@ -399,7 +392,6 @@
 
       movePacman(dt);
 
-      // Spis prikker
       if (map[pacman.row][pacman.col] === 2) {
         map[pacman.row][pacman.col] = 0;
         score += 10;
@@ -423,7 +415,6 @@
         return;
       }
 
-      // Flytt spøkelser og sjekk kollisjon
       for (const g of ghosts) {
         moveGhost(g, dt);
 
@@ -444,4 +435,123 @@
             vibrate(250);
             updateHUD();
             if (lives <= 0) gameOver();
-            else reset
+            else resetEntities();
+            return;
+          }
+        }
+      }
+    }
+
+    function draw() {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const val = map[r][c];
+          const x = c * TILE;
+          const y = r * TILE;
+
+          if (val === 1) {
+            ctx.fillStyle = '#1133cc';
+            ctx.fillRect(x + 1, y + 1, TILE - 2, TILE - 2);
+            ctx.strokeStyle = '#3377ff';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+          } else if (val === 2) {
+            ctx.fillStyle = '#ffe6aa';
+            ctx.beginPath();
+            ctx.arc(x + TILE / 2, y + TILE / 2, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (val === 3) {
+            const pulse = 5 + Math.sin(mouthTimer * 0.6) * 1.5;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(x + TILE / 2, y + TILE / 2, pulse, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      const mouthOpen = Math.abs(Math.sin(mouthTimer)) * 0.35;
+      ctx.save();
+      ctx.translate(pacman.px, pacman.py);
+      ctx.rotate(pacman.angle);
+      ctx.fillStyle = '#ffdd00';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, TILE * 0.44, mouthOpen, Math.PI * 2 - mouthOpen);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      for (const g of ghosts) {
+        const isScared = frightenedTimer > 0;
+        const flash = frightenedTimer < 2 && Math.floor(mouthTimer * 2) % 2 === 0;
+        ctx.fillStyle = isScared ? (flash ? '#ffffff' : '#2244ff') : g.color;
+
+        const r = TILE * 0.42;
+        ctx.beginPath();
+        ctx.arc(g.px, g.py - 2, r, Math.PI, 0);
+        ctx.lineTo(g.px + r, g.py + r);
+        ctx.lineTo(g.px + r * 0.33, g.py + r * 0.65);
+        ctx.lineTo(g.px - r * 0.33, g.py + r);
+        ctx.lineTo(g.px - r, g.py + r * 0.65);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(g.px - 3, g.py - 3, 2.3, 0, Math.PI * 2);
+        ctx.arc(g.px + 3, g.py - 3, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#000000';
+        ctx.beginPath();
+        ctx.arc(g.px - 3 + g.dir.x, g.py - 3 + g.dir.y, 1.1, 0, Math.PI * 2);
+        ctx.arc(g.px + 3 + g.dir.x, g.py - 3 + g.dir.y, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function loop(timestamp) {
+      if (!gameRunning) return;
+      const dt = Math.min(0.05, (timestamp - lastTime) / 1000);
+      lastTime = timestamp;
+
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    function gameOver() {
+      gameRunning = false;
+      overlayTitle.textContent = 'GAME OVER';
+      overlayText.textContent = `Du fikk ${score} poeng på nivå ${level}. Prøv igjen!`;
+      startBtn.textContent = 'SPILL IGJEN';
+      overlay.style.display = 'flex';
+    }
+
+    startBtn.addEventListener('click', () => {
+      score = 0;
+      level = 1;
+      lives = 3;
+      resetMap();
+      resetEntities();
+      updateHUD();
+      overlay.style.display = 'none';
+      gameRunning = true;
+      lastTime = performance.now();
+      requestAnimationFrame(loop);
+
+      // Aktiver gyro i bakgrunnen uten å blokkere spillstart
+      enableGyro().catch(() => {
+        statusEl.textContent = 'Gyro utilgjengelig – bruk piltaster';
+      });
+    });
+
+    resetMap();
+    resetEntities();
+    draw();
+  </script>
+</body>
+</html>
